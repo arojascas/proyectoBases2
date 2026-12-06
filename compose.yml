@@ -150,6 +150,10 @@ services:
   postgres-exporter-nodo1:
     image: prometheuscommunity/postgres-exporter:v0.15.0
     restart: unless-stopped
+    command:
+      - --extend.query-path=/etc/postgres-exporter/queries.yml
+    volumes:
+      - ./monitoring/exporters/queries.yml:/etc/postgres-exporter/queries.yml:ro
     environment:
       DATA_SOURCE_NAME: "postgresql://monitor:${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}@postgres-nodo1:5432/${POSTGRES_DB:-inventario}?sslmode=disable"
       TZ: America/Bogota
@@ -160,6 +164,10 @@ services:
   postgres-exporter-nodo2:
     image: prometheuscommunity/postgres-exporter:v0.15.0
     restart: unless-stopped
+    command:
+      - --extend.query-path=/etc/postgres-exporter/queries.yml
+    volumes:
+      - ./monitoring/exporters/queries.yml:/etc/postgres-exporter/queries.yml:ro
     environment:
       DATA_SOURCE_NAME: "postgresql://monitor:${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}@postgres-nodo2:5432/${POSTGRES_DB:-inventario}?sslmode=disable"
       TZ: America/Bogota

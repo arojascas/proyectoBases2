@@ -13,4 +13,5 @@ ALTER ROLE monitor LOGIN PASSWORD :'monitor_password';
 \unset monitor_password
 
 GRANT CONNECT ON DATABASE :"DBNAME" TO monitor;
+GRANT SELECT ON public.producto, public.movimiento TO monitor;
 GRANT pg_monitor TO monitor;

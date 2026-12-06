@@ -1,0 +1,53 @@
+inventario:
+  query: |
+    SELECT codigo, nombre, existencias, precio
+    FROM public.producto
+  metrics:
+    - codigo:
+        usage: "LABEL"
+        description: "Código del producto"
+    - nombre:
+        usage: "LABEL"
+        description: "Nombre del producto"
+    - existencias:
+        usage: "GAUGE"
+        description: "Unidades disponibles"
+    - precio:
+        usage: "GAUGE"
+        description: "Precio unitario en COP"
+
+inventario_resumen:
+  query: |
+    SELECT
+      count(*) FILTER (WHERE existencias = 0) AS agotados,
+      count(*) AS total,
+      COALESCE(sum(existencias), 0) AS unidades,
+      COALESCE(sum(existencias * precio), 0) AS valor
+    FROM public.producto
+  metrics:
+    - agotados:
+        usage: "GAUGE"
+        description: "Productos agotados"
+    - total:
+        usage: "GAUGE"
+        description: "Productos totales"
+    - unidades:
+        usage: "GAUGE"
+        description: "Unidades disponibles"
+    - valor:
+        usage: "GAUGE"
+        description: "Valor del inventario en COP"
+
+inventario_movimientos:
+  query: |
+    SELECT
+      count(*) FILTER (WHERE tipo = 'ENTRADA') AS entradas,
+      count(*) FILTER (WHERE tipo = 'VENTA') AS ventas
+    FROM public.movimiento
+  metrics:
+    - entradas:
+        usage: "GAUGE"
+        description: "Movimientos de entrada"
+    - ventas:
+        usage: "GAUGE"
+        description: "Movimientos de venta"

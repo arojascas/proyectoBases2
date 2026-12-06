@@ -71,11 +71,11 @@ La persistencia y la recuperación se comprueban en `tests/replicacion.sh`, que 
 
 ## Inicialización y credenciales
 
-En el clúster Patroni, `post_bootstrap` ejecuta `01_schema.sql`, `02_functions.sql` y `03_seed.sql` una sola vez, cuando se crea el clúster. `scripts/start.sh` no vuelve a ejecutar esos archivos sobre un volumen existente. `03_seed.sql` es idempotente y se puede reaplicar manualmente si hace falta, porque omite los códigos que ya existen.
+En el clúster Patroni, `post_bootstrap` ejecuta `01_schema.sql`, `02_functions.sql`, `03_seed.sql` y `05_monitor.sql` una sola vez, cuando se crea el clúster. `scripts/start.sh` no vuelve a ejecutar esos archivos sobre un volumen existente. `03_seed.sql` es idempotente y se puede reaplicar manualmente si hace falta, porque omite los códigos que ya existen.
 
 Si falla la inicialización, revisa `docker compose logs postgres-nodo1 postgres-nodo2` antes de intentar reiniciar. Un volumen parcialmente inicializado no se repara solo al volver a arrancar. No borres el volumen sin confirmar que puedes perder su contenido.
 
-`POSTGRES_PASSWORD` se usa para `inventario_admin` y para el usuario local `postgres`; `INVENTARIO_PASSWORD`, para `inventario_app`; `REPLICATION_PASSWORD`, para `replicador`; `MONITOR_PASSWORD`, para el usuario de solo lectura `monitor`. `GRAFANA_ADMIN_PASSWORD` es la contraseña inicial de Grafana. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al crear el clúster: editarlas en `.env` no las cambia dentro de una base existente. El archivo `.env` y las skills locales del asistente no se versionan.
+`POSTGRES_PASSWORD` se usa para `inventario_admin` y para el usuario local `postgres`; `INVENTARIO_PASSWORD`, para `inventario_app`; `REPLICATION_PASSWORD`, para `replicador`; `MONITOR_PASSWORD`, para el usuario de solo lectura `monitor`, con `SELECT` sobre `producto` y `movimiento`. `GRAFANA_ADMIN_PASSWORD` es la contraseña inicial de Grafana. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al crear el clúster: editarlas en `.env` no las cambia dentro de una base existente. El archivo `.env` y las skills locales del asistente no se versionan.
 
 ## Validación realizada
 
@@ -84,4 +84,4 @@ Si falla la inicialización, revisa `docker compose logs postgres-nodo1 postgres
 - **PASS, conexión y autenticación:** el `psql` instalado en WSL accedió como `inventario_app` por `5433`; una contraseña incorrecta fue rechazada. Compose también rechazó la configuración con contraseñas vacías.
 - **PASS, aislamiento:** el PostgreSQL instalado en WSL continuó activo en `5432`.
 - **PASS, archivos locales:** Git ignora `.env`, `.agents/` y `skills-lock.json`; las credenciales generadas no aparecen en los archivos versionables.
-- **PASS, textos y comentarios:** no se añadieron afirmaciones de disponibilidad o rendimiento sin medir; el README distingue lo implementado de lo pendiente y los datos iniciales están identificados como demostración. No se ha creado interfaz gráfica ni recursos visuales.
+- **PASS, textos y comentarios:** no se añadieron afirmaciones de disponibilidad o rendimiento sin medir; el README distingue lo implementado de lo pendiente y los datos iniciales están identificados como demostración. La única interfaz gráfica es el dashboard de Grafana; no se creó una aplicación propia.

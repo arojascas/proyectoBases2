@@ -33,7 +33,7 @@ Implementado:
 | Cliente | Contenedor con psql para ejecutar consultas y pruebas. |
 | postgres_exporter | Expone métricas de cada PostgreSQL en el puerto interno 9187. |
 | Prometheus | Recoge las métricas de Patroni y de los exportadores cada 5 segundos. |
-| Grafana | Muestra el dashboard Inventario PostgreSQL en http://localhost:3000. |
+| Grafana | Muestra el dashboard Inventario PostgreSQL, con paneles de inventario y clúster, en http://localhost:3000. |
 
 Patroni publica el estado de cada nodo en su API interna. HAProxy consulta la ruta /primary y solo envía tráfico al líder. Si el líder se apaga, el respaldo se promueve y HAProxy cambia de destino. Cuando el nodo anterior vuelve, Patroni lo reincorpora como respaldo y sincroniza los cambios con pg_rewind.
 
@@ -104,9 +104,12 @@ Prometheus queda en http://localhost:9090. Sus destinos son los dos nodos Patron
 - Nodos Patroni activos y PostgreSQL activos.
 - Rol de cada nodo y réplica en streaming.
 - Disponibilidad y lag de replicación.
+- Existencias por producto y disponibilidad del inventario.
+- Unidades disponibles, valor del inventario y productos agotados.
+- Entradas y ventas registradas.
 - Conexiones, transacciones y tamaño de la base.
 
-Los puertos 3000 y 9090 se publican solo en `127.0.0.1`. El usuario `monitor` solo tiene `pg_monitor` y permiso de conexión; no puede escribir en el inventario.
+Los puertos 3000 y 9090 se publican solo en `127.0.0.1`. El usuario `monitor` solo tiene `pg_monitor`, conexión y `SELECT` sobre `producto` y `movimiento`; no puede escribir en el inventario.
 
 ## Estructura
 
@@ -117,6 +120,7 @@ proyectoBases2/
 │   └── patroni/                    # Imagen, configuración y arranque del clúster
 ├── monitoring/
 │   ├── haproxy/                    # Punto de entrada al líder
+│   ├── exporters/                  # Consultas de inventario para postgres_exporter
 │   ├── prometheus/                 # Scraping de Patroni y exportadores
 │   └── grafana/                    # Dashboard y provisioning
 ├── scripts/                        # Arranque, consultas, estado y migración
