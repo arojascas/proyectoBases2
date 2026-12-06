@@ -1,101 +1,111 @@
-# Segundo paso: dos nodos con replicación
+# Clúster con Patroni, etcd y HAProxy
 
-## Arquitectura implementada
+## Arquitectura
 
 ```text
-Operaciones de inventario
-          |
-          v
-PostgreSQL principal (5433) -- WAL --> PostgreSQL respaldo (5434)
-          |                                    |
-   Volumen principal                    Volumen de respaldo
+                    HAProxy :5433
+                         |
+          +--------------+--------------+
+          |                             |
+   PostgreSQL nodo 1            PostgreSQL nodo 2
+   (Patroni)                    (Patroni)
+          |                             |
+          +------------- etcd ----------+
+              etcd-1  etcd-2  etcd-3
 ```
 
-Ambos son PostgreSQL 17. El principal acepta lecturas y escrituras. El respaldo ejecuta recuperación continua y permite consultas, pero rechaza escrituras. Las tablas, funciones, roles y movimientos se copian mediante replicación física; no se reparten los productos entre los nodos.
+Los dos nodos PostgreSQL tienen volúmenes independientes. Patroni decide cuál es el líder y mantiene al otro como respaldo en streaming. Los tres miembros etcd guardan el estado del clúster y el liderazgo; se necesita quórum para cambiar de líder. HAProxy consulta la API de Patroni y envía las conexiones al líder.
 
-## Arranque y actualización del primer paso
+El contenedor llamado cliente tiene psql y se usa para las consultas y las pruebas. No es un nodo de base de datos. Los puertos 5432 de los nodos y 8008 de la API de Patroni no se publican al host. Solo HAProxy publica 5433 en 127.0.0.1.
 
-Conserva las contraseñas actuales de `.env` y añade una contraseña distinta en `REPLICATION_PASSWORD`. `POSTGRES_REPLICA_PORT` vale `5434` por defecto. No subas `.env` a GitHub.
+## Arranque
 
 ```bash
 bash scripts/start.sh
 bash scripts/estado-replicacion.sh
 ```
 
-El script de arranque realiza estos pasos:
+start.sh construye la imagen proyecto-bases2-patroni:17 desde database/patroni, inicia etcd, espera su salud, inicia los dos nodos Patroni, y arranca HAProxy y el cliente. La imagen contiene PostgreSQL 17, Patroni, etcd, etcdctl, curl y python-etcd. La primera construcción tarda varios minutos.
 
-1. Inicia o recrea el contenedor principal con la configuración de replicación, manteniendo su volumen. Si se recrea, habrá una interrupción breve de sus conexiones.
-2. Configura el rol `replicador` con permiso de replicación y crea el slot físico `inventario_respaldo` si falta. También aplica los seeds sin modificar los códigos existentes.
-3. Inicia el segundo contenedor. Si su volumen está vacío, `pg_basebackup` obtiene una copia del principal y crea `standby.signal` y la configuración para seguir recibiendo WAL.
-4. Si el respaldo ya tiene datos y `standby.signal`, reutiliza ese volumen y continúa la recuperación. No vuelve a ejecutar los seeds en el respaldo.
+El estado esperado muestra un miembro Leader y otro Replica en streaming. HAProxy debe devolver pg_is_in_recovery() = f.
 
-No se borran ni reinicializan los datos del primer paso. Los archivos de esquema y funciones no se reaplican. Los seeds contienen 15 productos, entradas de inventario, ventas de ejemplo y un producto agotado. Cuando un código existe, se conserva completo, con su precio, existencias e historial.
+## Conmutación
 
-`04_replication.sql` permite configurar un volumen existente y también se ejecuta durante una instalación nueva. En cada arranque mediante `start.sh`, el rol de replicación se ajusta a `REPLICATION_PASSWORD`; esto no cambia las contraseñas del administrador ni de la aplicación.
+Patroni usa un TTL de 20 segundos, un ciclo de 5 segundos y un tiempo de reintento de 5 segundos. Si el líder desaparece, el respaldo espera el vencimiento del bloqueo y se promueve. HAProxy deja de enviar tráfico al nodo caído y empieza a enviarlo al nuevo líder cuando /primary responde 200.
 
-## Consultas y diagnóstico
+Prueba automática:
 
 ```bash
-bash scripts/psql.sh -c 'SELECT codigo, existencias FROM producto ORDER BY codigo;'
-bash scripts/psql.sh --respaldo -c 'SELECT codigo, existencias FROM producto ORDER BY codigo;'
-bash scripts/estado-replicacion.sh
+bash tests/failover.sh
 ```
 
-En condiciones normales, el diagnóstico debe mostrar:
+El script hace lo siguiente:
 
-- Principal: `es_respaldo = f` y una conexión con `state = streaming`, `sync_state = async`.
-- Slot: `inventario_respaldo`, activo mientras el respaldo está conectado.
-- Respaldo: `es_respaldo = t` y un receptor WAL con `status = streaming`.
+1. Identifica el líder y el respaldo consultando pg_is_in_recovery() en ambos nodos.
+2. Crea un producto con cinco unidades en el líder.
+3. Detiene el contenedor del líder.
+4. Espera hasta 180 segundos a que el otro nodo deje de estar en recuperación.
+5. Espera a que HAProxy envíe las conexiones al nuevo líder.
+6. Registra una venta de dos unidades y comprueba el saldo de tres.
+7. Reinicia el nodo antiguo.
+8. Espera a que Patroni lo reincorpore como respaldo.
+9. Comprueba que ambos nodos tienen el saldo de tres.
+10. Elimina el producto de prueba.
 
-El diagnóstico usa `--admin` para consultar los detalles internos. Las consultas normales usan `inventario_app`. El acceso TCP requiere contraseña; la regla `samenet` permite redes conectadas directamente al contenedor y los puertos publicados solo escuchan en la interfaz local. El socket local mantiene acceso administrativo desde el contenedor.
+La prueba modifica el rol de los nodos. No la ejecutes al mismo tiempo que otra suite. Si falla a mitad de camino, revisa patronictl y los registros antes de repetirla.
 
-La contraseña de replicación se escribe en un archivo `.pgpass` interno del respaldo, propiedad de `postgres` y con permisos `600`. La configuración de conexión referencia ese archivo en lugar de guardar la contraseña en `postgresql.auto.conf`. No se imprime ni se añade al repositorio.
+## Actualizar desde el clúster manual
 
-## Qué significa que sea asíncrona
+scripts/migrar-a-patroni.sh está pensado para el estado anterior, con dos contenedores PostgreSQL y un slot de replicación manual. Hace una copia lógica de producto y movimiento, detiene los contenedores antiguos, arranca el clúster Patroni con volúmenes nuevos, restaura la copia y verifica que las filas coincidan. Los volúmenes antiguos no se borran.
 
-El principal confirma una operación sin esperar a que el respaldo la reproduzca. Puede haber un retraso entre un movimiento confirmado y su aparición en el segundo nodo. Las pruebas esperan una posición concreta del WAL antes de comparar los datos, en lugar de asumir que la copia es instantánea.
+Los contenedores antiguos quedan detenidos con los nombres proyecto-bases2-postgres-principal-1 y proyecto-bases2-postgres-respaldo-1. Los volúmenes antiguos son proyecto-bases2_postgres_principal_data y proyecto-bases2_postgres_respaldo_data.
 
-Si el respaldo se desconecta, el principal puede seguir escribiendo. El slot conserva WAL pendiente para que el respaldo se ponga al día. Se configura `max_slot_wal_keep_size=256MB` para limitar la retención por slots; se evalúa en checkpoints y no es un límite absoluto del tamaño de todo el directorio WAL. Si se pierde el WAL necesario, será preciso revisar el slot y obtener una nueva copia del respaldo.
+Mientras conserves esos contenedores detenidos, docker compose puede mostrar un aviso de contenedores huérfanos. Es esperado. No uses --remove-orphans ni borres los volúmenes hasta confirmar que no necesitas revertir.
 
-Si se apaga el principal, el respaldo no se promueve por sí solo. Esta etapa no promete continuidad de escrituras ni ausencia de pérdida ante ese fallo. La conmutación automática y la reconexión corresponden al siguiente paso.
+Para revertir, detén el clúster nuevo, restaura el compose.yml anterior desde Git y vuelve a arrancar los contenedores antiguos. No borres los volúmenes antiguos hasta comprobar la migración.
 
-## Pruebas
+## Roles y credenciales
+
+post_bootstrap crea los usuarios que Patroni 4 ya no crea desde bootstrap.users:
+
+- inventario_admin: superusuario y creador de bases; se usa para administración y pruebas.
+- inventario_app: usuario de la aplicación; solo consulta y registra movimientos mediante la función.
+- replicador: usuario de replicación; no es superusuario.
+- postgres: superusuario local usado por Patroni y por la administración dentro del contenedor.
+
+Las contraseñas vienen de POSTGRES_PASSWORD, INVENTARIO_PASSWORD y REPLICATION_PASSWORD. Usa valores alfanuméricos. Las credenciales no se guardan en el repositorio.
+
+## Pruebas y diagnóstico
 
 ```bash
+bash scripts/estado-replicacion.sh
 bash tests/run.sh
 ```
 
-Además del inventario y las ventas concurrentes, la suite verifica:
+tests/replicacion.sh comprueba que el respaldo rechaza escrituras, que los seeds no duplican movimientos, que un producto y sus movimientos llegan al respaldo, que el principal sigue operando con el respaldo apagado y que el respaldo recupera los cambios al volver. La prueba usa el nodo que esté en recuperación en ese momento.
 
-1. Que el principal y el respaldo tengan sus roles esperados y exista una conexión asíncrona de replicación.
-2. Que una escritura en el respaldo falle por su modo de solo lectura.
-3. Que reaplicar dos veces los seeds no cambie las filas de productos ni movimientos existentes.
-4. Que un producto nuevo, su entrada y una venta lleguen al respaldo con saldo e historial correctos.
-5. Que el principal pueda registrar otra venta con el respaldo apagado.
-6. Que al reiniciar el respaldo se recupere esa venta pendiente.
-7. Que todas las filas de productos y movimientos coincidan en ambos nodos al alcanzar la posición WAL esperada.
-
-El producto temporal de la prueba se elimina al finalizar y esa limpieza también se replica. La prueba detiene solo `postgres-respaldo`; no apaga el principal ni los contenedores de otros proyectos. No ejecutes varias suites simultáneamente.
-
-Para ejecutar únicamente esta parte:
+Los registros de los nodos se consultan con:
 
 ```bash
-bash tests/replicacion.sh
+docker compose logs postgres-nodo1 postgres-nodo2
 ```
 
-## Fallos y límites
+## Límites
 
-- Revisa `docker compose logs postgres-principal postgres-respaldo` si el arranque falla.
-- El arranque del respaldo se niega a sobrescribir un volumen no vacío o una instancia sin `standby.signal`. No borres archivos para saltarte esta protección.
-- No elimines el volumen para resolver un error sin revisar antes qué datos contiene. `docker compose down` conserva ambos volúmenes; `down -v` los borra.
-- `depends_on` ordena el arranque, pero no implementa elección de principal ni recuperación automática.
-- Los contenedores tienen `restart: "no"`. Una caída no debe provocar que un antiguo principal vuelva a escribir automáticamente cuando se añada la conmutación.
-- Los dos nodos están en el mismo computador: no protegen contra la caída de WSL o de Windows.
+- Los dos PostgreSQL y los tres etcd están en el mismo WSL. Esto prueba la caída de contenedores, no la de todo el computador.
+- Si caen dos miembros etcd, no hay quórum y no se puede elegir un nuevo líder.
+- La replicación es asíncrona. Un cambio confirmado en el líder puede no haber llegado al respaldo cuando ocurre la caída.
+- La API de Patroni no tiene autenticación y no se publica; debe permanecer en la red privada de Compose.
+- No se han probado particiones de red ni el aislamiento del antiguo líder. La prueba implementada detiene el contenedor, no simula una red dividida.
+- Patroni usa pg_rewind para reincorporar al nodo antiguo. Si el WAL necesario ya no está disponible, la reincorporación puede requerir una copia completa.
+- No hay monitoreo con Prometheus ni Grafana todavía.
 
 ## Validación realizada
 
-- **PASS, actualización:** el volumen del primer paso se mantuvo; los tres productos originales conservaron sus existencias. El inventario quedó con 15 productos y 26 movimientos de demostración.
-- **PASS, suite:** las pruebas funcionales, concurrentes, de solo lectura, repetición de seeds y recuperación tras desconectar el respaldo completaron correctamente. Las filas de productos y movimientos coincidieron entre nodos.
-- **PASS, instalación nueva:** se ejecutó la suite en un proyecto Compose separado con volúmenes vacíos y puertos distintos. Se recreó su contenedor de respaldo conservando los datos y la replicación. Solo se eliminaron después los recursos de ese entorno de prueba.
-- **PASS, credenciales:** se probó una contraseña de replicación con dos puntos y barra inversa. En el entorno principal se verificaron los permisos `600` del passfile, la ausencia de la contraseña en `postgresql.auto.conf` y un rol `replicador` sin privilegios de superusuario ni de creación de bases o roles.
-- **PASS, textos:** se identifica la información ficticia de demostración y se distingue replicación de conmutación automática; no se afirma disponibilidad ni pérdida cero sin implementar esas garantías. No se creó interfaz gráfica ni recursos visuales.
+- **PASS, instalación aislada:** se levantó el clúster desde volúmenes vacíos, se ejecutaron inventario, concurrencia, replicación y failover, y se eliminó después el entorno de prueba.
+- **PASS, migración real:** scripts/migrar-a-patroni.sh copió los 15 productos y 26 movimientos del clúster anterior, detuvo sus contenedores, creó el clúster Patroni y restauró la copia. Las huellas de productos y movimientos coincidieron antes y después.
+- **PASS, suite real:** las pruebas de inventario, concurrencia, replicación y failover completaron sobre los datos migrados.
+- **PASS, failover real:** se detuvo el líder, el respaldo se promovió, aceptó una venta y el nodo antiguo volvió como respaldo en streaming. El líder final quedó en postgres-nodo1.
+- **PASS, integridad:** todas las existencias coinciden con la suma de entradas menos ventas; no quedaron productos de prueba.
+- **PASS, aislamiento:** el PostgreSQL instalado en WSL siguió activo en 5432. Los volúmenes antiguos se conservaron: proyecto-bases2_postgres_principal_data y proyecto-bases2_postgres_respaldo_data.
+- **PASS, secretos:** las contraseñas no aparecen en los archivos versionables; .env y .migracion siguen excluidos de Git.

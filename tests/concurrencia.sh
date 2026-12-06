@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export PGPASSWORD="$INVENTARIO_PASSWORD"
 export PGCONNECT_TIMEOUT=5
 export PGOPTIONS='-c statement_timeout=15000 -c lock_timeout=10000'
 
 app_psql() {
-    psql -X -qAt -h 127.0.0.1 -U inventario_app -d "$POSTGRES_DB" \
-        -v ON_ERROR_STOP=1 "$@"
+    PGPASSWORD="$INVENTARIO_PASSWORD" psql -X -qAt -h haproxy -p 5433 \
+        -U inventario_app -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 "$@"
+}
+
+admin_psql() {
+    PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -h haproxy -p 5433 \
+        -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 "$@"
 }
 
 tmpdir=$(mktemp -d)
@@ -21,8 +25,7 @@ cleanup() {
         wait "$pid_primera" || true
     fi
     if [[ -n "$id_producto" ]]; then
-        if ! psql -X -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-            -v ON_ERROR_STOP=1 -v id="$id_producto" <<'SQL'
+        if ! admin_psql -v id="$id_producto" <<'SQL'
 BEGIN;
 DELETE FROM public.movimiento WHERE id_producto = :id;
 DELETE FROM public.producto WHERE id_producto = :id;

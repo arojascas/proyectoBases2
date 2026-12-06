@@ -13,6 +13,7 @@
 /skills-lock.json
 
 # Datos persistentes de servicios (no se versionan)
+/.migracion/
 /data/
 /volumes/
 /database/data/

@@ -1,25 +1,41 @@
 # Proyecto Bases de Datos II
 
-Sistema de inventario para una tienda pequeña. El objetivo final es tener dos nodos PostgreSQL en Docker, con replicación, conmutación automática ante fallos y monitoreo con Prometheus y Grafana.
+Sistema de inventario para una tienda pequeña. Dos nodos PostgreSQL 17 administrados por Patroni, con etcd como almacén de coordinación y HAProxy como punto de entrada estable.
 
 ## Objetivo
 
 Implementar la opción B del proyecto final: demostrar que el sistema puede continuar operando cuando se apaga uno de los servidores de base de datos.
 
-## Estado actual: inventario y replicación
+## Estado actual
 
-Implementados: dos nodos PostgreSQL 17 con volúmenes independientes, replicación física asíncrona, una función transaccional para entradas y ventas, 15 productos de demostración y pruebas de inventario, concurrencia y replicación.
+Implementado:
 
-El respaldo permite lecturas y recibe las escrituras del principal. Si se desconecta temporalmente, el principal puede seguir operando y el respaldo puede recuperar los cambios al reconectarse, siempre que el WAL necesario siga disponible.
+- Inventario con productos, precios, existencias e historial de entradas y ventas.
+- Función transaccional con bloqueo por producto y validación de existencias.
+- Dos nodos PostgreSQL 17 con volúmenes independientes.
+- Replicación física asíncrona administrada por Patroni.
+- Tres miembros etcd para el quórum de coordinación.
+- HAProxy como punto de entrada estable para las conexiones.
+- Conmutación automática y reincorporación del nodo antiguo como respaldo.
+- 15 productos de demostración, incluyendo ventas y un producto agotado.
+- Pruebas de inventario, concurrencia, replicación y conmutación.
 
-**Pendientes:** conmutación automática, reconexión al nuevo principal y monitoreo. Si se apaga el principal, esta etapa todavía no cambia de nodo automáticamente.
+**Pendiente:** monitoreo con Prometheus y Grafana.
 
-## Funcionalidades
+## Cómo funciona
 
-- Registrar y consultar productos, precios y existencias.
-- Registrar entradas de mercancía y ventas sin permitir existencias negativas.
-- Consultar el historial de movimientos.
-- Actualizar las existencias y registrar cada movimiento dentro de una misma transacción.
+| Componente | Función |
+|---|---|
+| PostgreSQL nodo 1 | Nodo de base de datos, principal o respaldo según Patroni. |
+| PostgreSQL nodo 2 | Segundo nodo de base de datos, principal o respaldo según Patroni. |
+| etcd 1, 2 y 3 | Guardan el estado del clúster y el liderazgo. Se necesita quórum. |
+| Patroni | Decide el líder, replica y promueve el respaldo si falla. |
+| HAProxy | Recibe las conexiones y las envía al nodo que Patroni marca como principal. |
+| Cliente | Contenedor con psql para ejecutar consultas y pruebas. |
+
+Patroni publica el estado de cada nodo en su API interna. HAProxy consulta la ruta /primary y solo envía tráfico al líder. Si el líder se apaga, el respaldo se promueve y HAProxy cambia de destino. Cuando el nodo anterior vuelve, Patroni lo reincorpora como respaldo y sincroniza los cambios con pg_rewind.
+
+La replicación es asíncrona. El principal confirma una operación sin esperar al respaldo. Si el principal falla antes de enviar un cambio, ese cambio podría perderse. No se afirma pérdida cero.
 
 ## Ejecutar desde WSL
 
@@ -32,68 +48,76 @@ test -f .env || cp .env.example .env
 nano .env
 ```
 
-Completa `POSTGRES_PASSWORD`, `INVENTARIO_PASSWORD` y `REPLICATION_PASSWORD` con contraseñas diferentes. `.env` es local y está excluido de Git. Si vienes del primer paso, conserva sus valores y añade `REPLICATION_PASSWORD` y `POSTGRES_REPLICA_PORT=5434`.
+Completa POSTGRES_PASSWORD, INVENTARIO_PASSWORD y REPLICATION_PASSWORD con contraseñas diferentes. Usa contraseñas alfanuméricas para evitar problemas de formato en YAML y en la cadena de conexión. .env es local y está excluido de Git.
 
 ```bash
 bash scripts/start.sh
 bash scripts/estado-replicacion.sh
 bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM producto ORDER BY id_producto;'
-bash scripts/psql.sh --respaldo -c 'SELECT codigo, existencias FROM producto ORDER BY id_producto;'
 bash tests/run.sh
 ```
 
-Los puertos locales son `5433` para el principal y `5434` para el respaldo. Las consultas usan `inventario_app`; `--admin` se reserva para configuración, diagnóstico y limpieza de pruebas. La suite apaga y enciende el respaldo para comprobar su recuperación; ejecútala sin otras pruebas simultáneas.
+scripts/start.sh construye la imagen de Patroni, inicia etcd, los dos nodos, HAProxy y el cliente, y espera a que el clúster esté disponible. La primera construcción instala Patroni, etcd y el cliente de etcd dentro de la imagen; puede tardar unos minutos.
 
-Los seeds añaden únicamente códigos que no existen: no cambian productos existentes ni repiten sus movimientos. Incluyen entradas, ventas y un producto agotado. El arranque aplica esta ampliación también al volumen del primer paso, sin borrarlo.
+El puerto local 5433 pertenece a HAProxy. Los puertos de los nodos y la API de Patroni no se publican. Las consultas usan inventario_app; --admin se reserva para configuración, diagnóstico y limpieza de pruebas.
 
-Para detener los servicios sin borrar los datos:
+### Migrar los datos del paso anterior
+
+Si vienes del clúster manual con los contenedores proyecto-bases2-postgres-principal-1 y proyecto-bases2-postgres-respaldo-1, ejecuta:
+
+```bash
+bash scripts/migrar-a-patroni.sh
+```
+
+El script copia los datos, detiene los contenedores antiguos, crea el clúster Patroni, restaura la copia y compara los datos. Los volúmenes antiguos se conservan para una posible reversión. Los contenedores antiguos quedan detenidos.
+
+### Detener y borrar
 
 ```bash
 docker compose down
 ```
 
-**No uses `docker compose down -v`: elimina los volúmenes y los datos.** La inicialización completa solo se ejecuta con un volumen vacío; `scripts/start.sh` reaplica únicamente los seeds y la configuración de replicación. Editar las contraseñas del administrador o de `inventario_app` en `.env` no las cambia dentro de la base existente.
+**No uses docker compose down -v:** elimina los volúmenes de los dos PostgreSQL y de los tres etcd, y con ellos los datos y el estado del clúster. Para detener sin borrar, usa down.
 
-Documentación: [inventario y permisos](docs/primer-paso.md) y [replicación y pruebas](docs/segundo-paso.md).
+## Pruebas
 
-## Arquitectura prevista
+```bash
+bash tests/run.sh
+bash tests/failover.sh
+```
 
-- **PostgreSQL principal:** recibe las consultas y escrituras del inventario.
-- **PostgreSQL de respaldo:** mantiene una copia mediante replicación física.
-- **Monitor de conmutación:** detecta fallos, verifica que el antiguo principal esté detenido antes de promover el respaldo y permite reconectar al nuevo principal.
-- **Exportadores de PostgreSQL:** exponen las métricas de los nodos.
-- **Prometheus:** recopila y almacena las métricas.
-- **Grafana:** muestra disponibilidad, roles, conexiones, transacciones y estado de replicación.
+- tests/inventario.sql: operaciones, validaciones, permisos, reversión y venta de todas las unidades.
+- tests/concurrencia.sh: dos ventas simultáneas sobre el mismo producto; solo una puede quedar dentro de las existencias.
+- tests/replicacion.sh: solo lectura en el respaldo, seeds idempotentes, copia de un producto y sus movimientos, desconexión y recuperación del respaldo, y comparación de ambas réplicas.
+- tests/failover.sh: detiene el líder, espera la promoción, registra una venta en el nuevo líder, reinicia el nodo antiguo y comprueba que vuelve como respaldo. Es disruptivo: no lo ejecutes junto con otra suite.
 
-Se utilizarán dos contenedores de base de datos y contenedores adicionales de monitoreo. El mecanismo de conmutación y la reconexión del cliente están pendientes de definir. La base del proyecto es PostgreSQL, SQL y PL/pgSQL; Docker y las herramientas de monitoreo complementarán lo visto en clase.
+La suite de replicación detiene y reinicia el nodo que actúa como respaldo. La prueba de failover detiene el líder y cambia el rol de los nodos. Ambas deben ejecutarse sin otras pruebas simultáneas.
 
 ## Estructura
 
 ```text
 proyectoBases2/
 ├── database/
-│   ├── init/                       # Tablas, función y datos de demostración
-│   └── replication/                # Acceso a PostgreSQL y arranque del respaldo
+│   ├── init/                       # Tablas, función, seeds y usuarios de aplicación
+│   └── patroni/                    # Imagen, configuración y arranque del clúster
 ├── monitoring/
+│   ├── haproxy/                    # Punto de entrada al líder
 │   ├── exporters/                  # Pendiente
 │   ├── prometheus/                 # Pendiente
-│   └── grafana/
-│       ├── dashboards/             # Pendiente
-│       └── provisioning/           # Pendiente
-├── scripts/                       # Arranque, consultas y estado de replicación
-├── tests/                         # Inventario, concurrencia y replicación
-├── docs/                          # Modelo e instrucciones de uso
-└── compose.yml                    # Principal y respaldo
+│   └── grafana/                    # Pendiente
+├── scripts/                        # Arranque, consultas, estado y migración
+├── tests/                          # Inventario, concurrencia, replicación y failover
+├── docs/                           # Modelo e instrucciones
+└── compose.yml                     # Nodos, etcd, HAProxy y cliente
 ```
 
-## Prueba prevista
+## Límites
 
-Registrar un producto, comprobar su replicación, apagar el principal, verificar la promoción automática del respaldo y registrar una venta en el nuevo principal. Observar los cambios en Grafana y verificar las existencias finales.
+- Los dos nodos PostgreSQL y los tres etcd corren en el mismo computador. Esto simula la caída de contenedores, no la caída de WSL o de Windows.
+- Si se pierden dos miembros etcd, no hay quórum y Patroni no puede cambiar de líder.
+- La replicación asíncrona puede perder los cambios más recientes ante una caída del principal.
+- La API de Patroni no se publica al exterior, pero no tiene autenticación propia; los contenedores del proyecto están en una red privada de Compose.
+- La solución no sustituye un sistema de respaldo de datos. Conserva los volúmenes del paso anterior durante la migración, pero no programa copias automáticas.
+- Las pruebas de red y particiones no se han implementado. El failover probado es la detención de un contenedor.
 
-## Alcance y límites
-
-- La conmutación tendrá una interrupción breve mientras se detecta el fallo y se reconecta el cliente.
-- Con replicación asíncrona podrían perderse cambios que todavía no hayan llegado al respaldo.
-- Si no se puede asegurar que el antiguo principal dejó de escribir, no se deberá promover automáticamente otro nodo, para evitar dos principales activos.
-- La reincorporación del nodo que falló será manual.
-- Ambos nodos en un mismo computador simulan fallos de contenedores; no protegen frente a la caída del computador completo.
+Documentación: [inventario y permisos](docs/primer-paso.md) y [clúster con Patroni](docs/segundo-paso.md).

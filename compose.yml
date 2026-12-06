@@ -1,74 +1,153 @@
 name: proyecto-bases2
 
+x-etcd: &etcd
+  image: proyecto-bases2-patroni:17
+  entrypoint: ["/usr/bin/etcd"]
+  restart: "no"
+  healthcheck:
+    test: ["CMD", "etcdctl", "--endpoints=http://127.0.0.1:2379", "endpoint", "health"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 10s
+
+x-patroni-common: &patroni-common
+  image: proyecto-bases2-patroni:17
+  restart: "no"
+  environment: &patroni-env
+    POSTGRES_DB: ${POSTGRES_DB:-inventario}
+    POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+    INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
+    REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
+    TZ: America/Bogota
+  volumes:
+    - ./database/init:/etc/patroni/init:ro
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8008/health >/dev/null"]
+    interval: 5s
+    timeout: 5s
+    retries: 12
+    start_period: 15s
+
 services:
-  postgres-principal:
+  etcd-1:
+    <<: *etcd
+    command:
+      - --name=etcd-1
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-1:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-1:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=proyecto-bases2
+    volumes:
+      - etcd1_data:/etcd-data
+
+  etcd-2:
+    <<: *etcd
+    command:
+      - --name=etcd-2
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-2:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-2:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=proyecto-bases2
+    volumes:
+      - etcd2_data:/etcd-data
+
+  etcd-3:
+    <<: *etcd
+    command:
+      - --name=etcd-3
+      - --data-dir=/etcd-data
+      - --listen-client-urls=http://0.0.0.0:2379
+      - --advertise-client-urls=http://etcd-3:2379
+      - --listen-peer-urls=http://0.0.0.0:2380
+      - --initial-advertise-peer-urls=http://etcd-3:2380
+      - --initial-cluster=etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380,etcd-3=http://etcd-3:2380
+      - --initial-cluster-state=new
+      - --initial-cluster-token=proyecto-bases2
+    volumes:
+      - etcd3_data:/etcd-data
+
+  postgres-nodo1:
+    <<: *patroni-common
+    environment:
+      <<: *patroni-env
+      NODO_NOMBRE: postgres-nodo1
+    volumes:
+      - ./database/init:/etc/patroni/init:ro
+      - postgres_nodo1_data:/var/lib/postgresql/data
+    depends_on:
+      etcd-1:
+        condition: service_healthy
+      etcd-2:
+        condition: service_healthy
+      etcd-3:
+        condition: service_healthy
+
+  postgres-nodo2:
+    <<: *patroni-common
+    environment:
+      <<: *patroni-env
+      NODO_NOMBRE: postgres-nodo2
+    volumes:
+      - ./database/init:/etc/patroni/init:ro
+      - postgres_nodo2_data:/var/lib/postgresql/data
+    depends_on:
+      etcd-1:
+        condition: service_healthy
+      etcd-2:
+        condition: service_healthy
+      etcd-3:
+        condition: service_healthy
+
+  haproxy:
+    image: haproxy:3.0-alpine
+    restart: "no"
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5433"
+    volumes:
+      - ./monitoring/haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    depends_on:
+      postgres-nodo1:
+        condition: service_healthy
+      postgres-nodo2:
+        condition: service_healthy
+
+  cliente:
     image: postgres:17
     restart: "no"
+    entrypoint: ["sleep", "infinity"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-inventario}
       POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
-      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
       TZ: America/Bogota
-    command:
-      - postgres
-      - -c
-      - hba_file=/etc/postgresql/pg_hba.conf
-      - -c
-      - wal_level=replica
-      - -c
-      - max_wal_senders=5
-      - -c
-      - max_replication_slots=5
-      - -c
-      - wal_keep_size=64MB
-      - -c
-      - max_slot_wal_keep_size=256MB
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
-    volumes:
-      - postgres_principal_data:/var/lib/postgresql/data
-      - ./database/init:/docker-entrypoint-initdb.d:ro
-      - ./database/replication/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 5s
-      timeout: 5s
-      retries: 12
-      start_period: 10s
-
-  postgres-respaldo:
-    image: postgres:17
-    restart: "no"
-    entrypoint: ["bash", "/usr/local/bin/start-standby.sh"]
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-inventario}
-      POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
-      INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
-      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
-      TZ: America/Bogota
-    ports:
-      - "127.0.0.1:${POSTGRES_REPLICA_PORT:-5434}:5432"
-    volumes:
-      - postgres_respaldo_data:/var/lib/postgresql/data
-      - ./database/replication/start-standby.sh:/usr/local/bin/start-standby.sh:ro
-      - ./database/replication/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     depends_on:
-      postgres-principal:
-        condition: service_healthy
+      haproxy:
+        condition: service_started
     healthcheck:
       test:
         - CMD-SHELL
         - >-
-          PGPASSWORD="$${INVENTARIO_PASSWORD}" psql -X -h 127.0.0.1
-          -U inventario_app -d "$${POSTGRES_DB}" -qAt
-          -c 'SELECT pg_is_in_recovery()' | grep -qx t
+          PGPASSWORD="$${INVENTARIO_PASSWORD}" pg_isready -h haproxy -p 5433
+          -U inventario_app -d "$${POSTGRES_DB}"
       interval: 5s
       timeout: 5s
-      retries: 12
-      start_period: 10s
+      retries: 20
+      start_period: 30s
 
 volumes:
-  postgres_principal_data:
-  postgres_respaldo_data:
+  etcd1_data:
+  etcd2_data:
+  etcd3_data:
+  postgres_nodo1_data:
+  postgres_nodo2_data:

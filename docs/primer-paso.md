@@ -2,9 +2,9 @@
 
 ## Aislamiento del entorno
 
-El servicio `postgres-principal` usa la imagen oficial `postgres:17`, una red de Compose y un volumen propio. El puerto publicado es `127.0.0.1:5433` por defecto; internamente PostgreSQL escucha en `5432`. Puedes cambiar `POSTGRES_PORT` en `.env` si ese puerto está ocupado.
+Los servicios `postgres-nodo1` y `postgres-nodo2` usan una imagen construida desde `database/patroni`, con PostgreSQL 17, una red de Compose y un volumen propio por nodo. HAProxy publica `127.0.0.1:5433` por defecto; internamente PostgreSQL escucha en `5432`. Puedes cambiar `POSTGRES_PORT` en `.env` si ese puerto está ocupado.
 
-Esta guía describe el inventario. El respaldo añadido después y su configuración están explicados en [el segundo paso](segundo-paso.md).
+Esta guía describe el inventario. El clúster, la conmutación y su configuración están explicados en [el segundo paso](segundo-paso.md).
 
 No se modifica el PostgreSQL instalado en WSL ni los contenedores de otros proyectos. El puerto del proyecto se publica solo en la interfaz local de WSL.
 
@@ -67,23 +67,15 @@ bash tests/run.sh
 
 Las secuencias pueden avanzar aunque una transacción se revierta. Los saltos en los identificadores son normales; no significan que haya movimientos perdidos.
 
-Para comprobar persistencia, registra una entrada, consulta las existencias y ejecuta:
-
-```bash
-docker compose restart postgres-principal
-docker compose up -d --wait --wait-timeout 120
-bash scripts/psql.sh -c 'SELECT codigo, existencias FROM producto ORDER BY codigo;'
-```
-
-Las cantidades y el historial deben mantenerse. Este reinicio interrumpe temporalmente las conexiones al principal. Aunque ya existe un respaldo, todavía no hay conmutación automática.
+La persistencia y la recuperación se comprueban en `tests/replicacion.sh`, que detiene y reinicia el nodo que actúa como respaldo. Para una prueba de caída del líder, usa `tests/failover.sh`; esa prueba cambia el rol de los nodos y está documentada en el segundo paso.
 
 ## Inicialización y credenciales
 
-Los archivos de `database/init/` se ejecutan en orden al inicializar un volumen vacío. No vuelvas a ejecutar `01_schema.sql` ni `02_functions.sql` completos sobre la base existente: crean objetos que ya están presentes. El archivo `03_seed.sql` sí se puede reaplicar, porque omite códigos existentes; `scripts/start.sh` lo hace junto con `04_replication.sql` para adaptar el volumen del primer paso.
+En el clúster Patroni, `post_bootstrap` ejecuta `01_schema.sql`, `02_functions.sql` y `03_seed.sql` una sola vez, cuando se crea el clúster. `scripts/start.sh` no vuelve a ejecutar esos archivos sobre un volumen existente. `03_seed.sql` es idempotente y se puede reaplicar manualmente si hace falta, porque omite los códigos que ya existen.
 
-Si falla la inicialización, revisa `docker compose logs postgres-principal` antes de intentar reiniciar. Un volumen parcialmente inicializado no se repara solo al volver a arrancar. No borres el volumen sin confirmar que puedes perder su contenido.
+Si falla la inicialización, revisa `docker compose logs postgres-nodo1 postgres-nodo2` antes de intentar reiniciar. Un volumen parcialmente inicializado no se repara solo al volver a arrancar. No borres el volumen sin confirmar que puedes perder su contenido.
 
-`POSTGRES_PASSWORD` pertenece al administrador definido en `POSTGRES_USER`; `INVENTARIO_PASSWORD`, al usuario fijo `inventario_app`. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al inicializar: editarlas en `.env` no las cambia dentro de la base. El archivo `.env` y las skills locales del asistente no se versionan.
+`POSTGRES_PASSWORD` se usa para `inventario_admin` y para el usuario local `postgres`; `INVENTARIO_PASSWORD`, para `inventario_app`; `REPLICATION_PASSWORD`, para `replicador`. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al crear el clúster: editarlas en `.env` no las cambia dentro de una base existente. El archivo `.env` y las skills locales del asistente no se versionan.
 
 ## Validación realizada
 
