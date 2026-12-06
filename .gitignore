@@ -7,6 +7,11 @@
 *.pgpass
 .pgpass
 
+# Skills locales del asistente
+/.agents/
+/.opencode/
+/skills-lock.json
+
 # Datos persistentes de servicios (no se versionan)
 /data/
 /volumes/
