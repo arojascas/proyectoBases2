@@ -99,15 +99,21 @@ La suite de replicación detiene y reinicia el nodo que actúa como respaldo. La
 
 Abre el dashboard en http://localhost:3000. Inicia sesión como `admin` con el valor de `GRAFANA_ADMIN_PASSWORD` de `.env`. El dashboard se llama **Inventario PostgreSQL** y está en la carpeta **Proyecto Bases 2**.
 
-Prometheus queda en http://localhost:9090. Sus destinos son los dos nodos Patroni, los dos exportadores de PostgreSQL y él mismo. El dashboard muestra:
+Prometheus queda en http://localhost:9090. Sus destinos son los dos nodos Patroni, los dos exportadores de PostgreSQL y él mismo. Los paneles de inventario usan un datasource PostgreSQL y consultas SQL; los paneles del clúster usan Prometheus y PromQL. Ejemplo de SQL del panel de existencias:
+
+```sql
+SELECT nombre, existencias FROM public.producto ORDER BY existencias DESC;
+```
+
+El datasource SQL se conecta a `haproxy:5433` con el usuario de solo lectura `monitor`. El dashboard muestra:
 
 - Nodos Patroni activos y PostgreSQL activos.
-- Rol de cada nodo y réplica en streaming.
-- Disponibilidad y lag de replicación.
-- Existencias por producto y disponibilidad del inventario.
+- Líder y réplica en streaming.
+- Lag de replicación.
+- Existencias por producto y disponibilidad del inventario como porcentaje.
 - Unidades disponibles, valor del inventario y productos agotados.
+- Detalle de productos con precio, existencias y valor.
 - Entradas y ventas registradas.
-- Conexiones, transacciones y tamaño de la base.
 
 Los puertos 3000 y 9090 se publican solo en `127.0.0.1`. El usuario `monitor` solo tiene `pg_monitor`, conexión y `SELECT` sobre `producto` y `movimiento`; no puede escribir en el inventario.
 

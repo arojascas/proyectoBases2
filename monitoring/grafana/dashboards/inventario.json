@@ -18,13 +18,13 @@
       },
       "id": 100,
       "panels": [],
-      "title": "Inventario",
+      "title": "Inventario (SQL)",
       "type": "row"
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
@@ -58,49 +58,65 @@
       },
       "id": 11,
       "options": {
-        "displayMode": "gradient",
-        "maxVizHeight": 300,
-        "minVizHeight": 16,
-        "minVizWidth": 8,
-        "namePlacement": "auto",
+        "xField": "nombre",
+        "yField": "existencias",
         "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "barWidth": 0.7,
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
         },
-        "showUnfilled": true,
-        "sizing": "auto",
-        "valueMode": "color"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max by (codigo, nombre) (inventario_existencias)",
-          "legendFormat": "{{nombre}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT nombre, existencias FROM public.producto ORDER BY existencias DESC;",
+          "refId": "A"
         }
       ],
       "title": "Existencias por producto",
-      "type": "bargauge"
+      "type": "barchart"
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 80
+              },
+              {
+                "color": "green",
+                "value": 95
+              }
+            ]
           }
         },
         "overrides": []
@@ -113,62 +129,36 @@
       },
       "id": 12,
       "options": {
-        "displayLabels": [
-          "name",
-          "percent"
-        ],
-        "legend": {
-          "displayMode": "list",
-          "placement": "right",
-          "showLegend": true,
-          "values": [
-            "value"
-          ]
-        },
-        "pieType": "donut",
+        "showThresholdLabels": false,
+        "showThresholdMarkers": true,
+        "sizing": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
         }
       },
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max(inventario_resumen_agotados)",
-          "legendFormat": "Agotados",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(inventario_resumen_total) - max(inventario_resumen_agotados)",
-          "legendFormat": "Con existencias",
-          "refId": "B",
-          "instant": true,
-          "range": false
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT round(100.0 * count(*) FILTER (WHERE existencias > 0) / count(*), 1) AS \"Disponibilidad (%)\" FROM public.producto;",
+          "refId": "A"
         }
       ],
-      "title": "Disponibilidad de productos",
-      "type": "piechart"
+      "title": "Disponibilidad del inventario",
+      "type": "gauge"
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
@@ -187,7 +177,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 11
       },
@@ -210,11 +200,12 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max(inventario_resumen_unidades)",
-          "legendFormat": "",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(sum(existencias), 0) AS unidades FROM public.producto;",
           "refId": "A"
         }
       ],
@@ -223,8 +214,8 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
@@ -243,8 +234,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 11
       },
       "id": 14,
@@ -266,11 +257,12 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max(inventario_resumen_valor)",
-          "legendFormat": "",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(sum(existencias * precio), 0) AS valor FROM public.producto;",
           "refId": "A"
         }
       ],
@@ -279,8 +271,8 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
@@ -303,8 +295,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 11
       },
       "id": 15,
@@ -326,11 +318,12 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max(inventario_resumen_agotados)",
-          "legendFormat": "",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS agotados FROM public.producto WHERE existencias = 0;",
           "refId": "A"
         }
       ],
@@ -339,64 +332,8 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 11
-      },
-      "id": 16,
-      "options": {
-        "colorMode": "background",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "textMode": "auto",
-        "wideLayout": true
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(inventario_resumen_total)",
-          "legendFormat": "",
-          "refId": "A"
-        }
-      ],
-      "title": "Productos totales",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
@@ -422,61 +359,46 @@
       },
       "id": 17,
       "options": {
-        "displayMode": "gradient",
-        "maxVizHeight": 300,
-        "minVizHeight": 16,
-        "minVizWidth": 8,
-        "namePlacement": "auto",
-        "orientation": "horizontal",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
+        "xField": "tipo",
+        "yField": "cantidad",
+        "orientation": "vertical",
+        "barWidth": 0.7,
+        "showValue": "auto",
+        "stacking": "none",
+        "groupWidth": 0.7,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
         },
-        "showUnfilled": true,
-        "sizing": "auto",
-        "valueMode": "color"
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
       },
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max(inventario_movimientos_entradas)",
-          "legendFormat": "Entradas",
-          "refId": "A",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(inventario_movimientos_ventas)",
-          "legendFormat": "Ventas",
-          "refId": "B",
-          "instant": true,
-          "range": false
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT 'Entradas' AS tipo, count(*) AS cantidad FROM public.movimiento WHERE tipo = 'ENTRADA'\nUNION ALL\nSELECT 'Ventas', count(*) FROM public.movimiento WHERE tipo = 'VENTA';",
+          "refId": "A"
         }
       ],
       "title": "Movimientos registrados",
-      "type": "bargauge"
+      "type": "barchart"
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
+        "type": "postgres",
+        "uid": "postgres-inventario"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          }
+          "unit": "short"
         },
         "overrides": []
       },
@@ -488,46 +410,36 @@
       },
       "id": 18,
       "options": {
-        "displayLabels": [
-          "name",
-          "percent"
-        ],
-        "legend": {
-          "displayMode": "list",
-          "placement": "right",
-          "showLegend": true,
-          "values": [
-            "value"
-          ]
-        },
-        "pieType": "donut",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
           ],
-          "fields": "",
-          "values": false
+          "fields": ""
         },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
+        "sortBy": [
+          {
+            "displayName": "existencias",
+            "desc": false
+          }
+        ]
       },
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
+            "type": "postgres",
+            "uid": "postgres-inventario"
           },
-          "expr": "max by (codigo, nombre) (inventario_existencias * inventario_precio)",
-          "legendFormat": "{{nombre}}",
-          "refId": "A",
-          "instant": true,
-          "range": false
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT codigo, nombre, precio, existencias, (existencias * precio) AS valor FROM public.producto ORDER BY existencias ASC, nombre;",
+          "refId": "A"
         }
       ],
-      "title": "Valor por producto (COP)",
-      "type": "piechart"
+      "title": "Detalle de productos (COP)",
+      "type": "table"
     },
     {
       "collapsed": false,
@@ -539,7 +451,7 @@
       },
       "id": 101,
       "panels": [],
-      "title": "Clúster",
+      "title": "Clúster (Prometheus)",
       "type": "row"
     },
     {
@@ -789,114 +701,6 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 28
-      },
-      "id": 5,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "up{job=\"patroni\"}",
-          "legendFormat": "Patroni {{instance}}",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "pg_up{job=\"postgres\"}",
-          "legendFormat": "PostgreSQL {{instance}}",
-          "refId": "B"
-        }
-      ],
-      "title": "Disponibilidad de nodos",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 28
-      },
-      "id": 6,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "patroni_primary{job=\"patroni\"}",
-          "legendFormat": "{{name}} principal",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "patroni_replica{job=\"patroni\"}",
-          "legendFormat": "{{name}} respaldo",
-          "refId": "B"
-        }
-      ],
-      "title": "Rol de cada nodo",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
           "unit": "bytes",
           "min": 0
         },
@@ -904,9 +708,9 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
-        "y": 36
+        "y": 28
       },
       "id": 7,
       "options": {
@@ -934,150 +738,6 @@
       ],
       "title": "Lag de replicación (bytes)",
       "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 36
-      },
-      "id": 8,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "pg_stat_activity_count{job=\"postgres\",datname=\"inventario\",state=\"active\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Conexiones activas",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 44
-      },
-      "id": 9,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "rate(pg_stat_database_xact_commit{job=\"postgres\",datname=\"inventario\"}[1m])",
-          "legendFormat": "{{instance}} commit",
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "rate(pg_stat_database_xact_rollback{job=\"postgres\",datname=\"inventario\"}[1m])",
-          "legendFormat": "{{instance}} rollback",
-          "refId": "B"
-        }
-      ],
-      "title": "Transacciones por segundo",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "bytes",
-          "min": 0
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 44
-      },
-      "id": 10,
-      "options": {
-        "legend": {
-          "calcs": [],
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "pg_database_size_bytes{job=\"postgres\",datname=\"inventario\"}",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
-        }
-      ],
-      "title": "Tamaño de la base",
-      "type": "timeseries"
     }
   ],
   "refresh": "5s",
@@ -1085,7 +745,8 @@
   "tags": [
     "postgresql",
     "patroni",
-    "inventario"
+    "inventario",
+    "sql"
   ],
   "templating": {
     "list": []
@@ -1098,6 +759,6 @@
   "timezone": "America/Bogota",
   "title": "Inventario PostgreSQL",
   "uid": "inventario-postgresql",
-  "version": 2,
+  "version": 6,
   "weekStart": ""
 }

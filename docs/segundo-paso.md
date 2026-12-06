@@ -78,11 +78,17 @@ Las contraseñas vienen de POSTGRES_PASSWORD, INVENTARIO_PASSWORD, REPLICATION_P
 
 ## Monitoreo
 
-Prometheus recoge métricas de los dos nodos Patroni y de los dos exportadores de PostgreSQL cada 5 segundos. Grafana provisiona el datasource y el dashboard **Inventario PostgreSQL** en la carpeta **Proyecto Bases 2**.
+Prometheus recoge métricas de los dos nodos Patroni y de los dos exportadores de PostgreSQL cada 5 segundos. Grafana provisiona el datasource Prometheus, el datasource PostgreSQL de inventario y el dashboard **Inventario PostgreSQL** en la carpeta **Proyecto Bases 2**.
+
+Los paneles de inventario consultan PostgreSQL con SQL a través de `haproxy:5433` y el usuario `monitor`. Los paneles del clúster consultan Prometheus con PromQL. Ejemplo de SQL del panel de existencias:
+
+```sql
+SELECT nombre, existencias FROM public.producto ORDER BY existencias DESC;
+```
 
 - Grafana: http://localhost:3000. Usuario `admin` y la contraseña de `GRAFANA_ADMIN_PASSWORD`.
 - Prometheus: http://localhost:9090.
-- Dashboard: existencias por producto, disponibilidad, unidades, valor, productos agotados, entradas y ventas. También muestra nodos activos, PostgreSQL activos, líder, réplica en streaming, roles, lag, conexiones, transacciones y tamaño de la base.
+- Dashboard: existencias por producto, disponibilidad, unidades, valor, productos agotados, entradas y ventas. También muestra nodos activos, PostgreSQL activos, líder, réplica en streaming y lag de replicación.
 
 Los puertos 3000 y 9090 se publican solo en 127.0.0.1. Los exportadores escuchan en la red interna de Compose; no se publican.
 
@@ -119,5 +125,5 @@ docker compose logs postgres-nodo1 postgres-nodo2
 - **PASS, failover real:** se detuvo el líder, el respaldo se promovió, aceptó una venta y el nodo antiguo volvió como respaldo en streaming. El líder final quedó en postgres-nodo1.
 - **PASS, integridad:** todas las existencias coinciden con la suma de entradas menos ventas; no quedaron productos de prueba.
 - **PASS, aislamiento:** el PostgreSQL instalado en WSL siguió activo en 5432. Los volúmenes antiguos se conservaron: proyecto-bases2_postgres_principal_data y proyecto-bases2_postgres_respaldo_data.
-- **PASS, monitoreo:** los cinco destinos de Prometheus quedaron en `up`; `pg_up` fue 1 en ambos nodos; el datasource de Grafana respondió OK y el dashboard Inventario PostgreSQL quedó provisionado con 20 paneles, incluyendo barras de existencias, disponibilidad y movimientos.
+- **PASS, monitoreo:** los cinco destinos de Prometheus quedaron en `up`; `pg_up` fue 1 en ambos nodos; el datasource de Grafana respondió OK y el dashboard Inventario PostgreSQL quedó provisionado con 14 paneles, incluyendo barras de existencias, gauge de disponibilidad, tabla de productos y movimientos.
 - **PASS, secretos:** las contraseñas no aparecen en los archivos versionables; .env y .migracion siguen excluidos de Git.
