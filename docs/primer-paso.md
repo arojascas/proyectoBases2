@@ -75,7 +75,7 @@ En el clúster Patroni, `post_bootstrap` ejecuta `01_schema.sql`, `02_functions.
 
 Si falla la inicialización, revisa `docker compose logs postgres-nodo1 postgres-nodo2` antes de intentar reiniciar. Un volumen parcialmente inicializado no se repara solo al volver a arrancar. No borres el volumen sin confirmar que puedes perder su contenido.
 
-`POSTGRES_PASSWORD` se usa para `inventario_admin` y para el usuario local `postgres`; `INVENTARIO_PASSWORD`, para `inventario_app`; `REPLICATION_PASSWORD`, para `replicador`. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al crear el clúster: editarlas en `.env` no las cambia dentro de una base existente. El archivo `.env` y las skills locales del asistente no se versionan.
+`POSTGRES_PASSWORD` se usa para `inventario_admin` y para el usuario local `postgres`; `INVENTARIO_PASSWORD`, para `inventario_app`; `REPLICATION_PASSWORD`, para `replicador`; `MONITOR_PASSWORD`, para el usuario de solo lectura `monitor`. `GRAFANA_ADMIN_PASSWORD` es la contraseña inicial de Grafana. No configures `POSTGRES_USER=inventario_app`. Las contraseñas se usan al crear el clúster: editarlas en `.env` no las cambia dentro de una base existente. El archivo `.env` y las skills locales del asistente no se versionan.
 
 ## Validación realizada
 

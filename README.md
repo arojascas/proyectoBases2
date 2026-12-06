@@ -19,8 +19,7 @@ Implementado:
 - Conmutación automática y reincorporación del nodo antiguo como respaldo.
 - 15 productos de demostración, incluyendo ventas y un producto agotado.
 - Pruebas de inventario, concurrencia, replicación y conmutación.
-
-**Pendiente:** monitoreo con Prometheus y Grafana.
+- Monitoreo con Prometheus, exportadores de PostgreSQL y un dashboard provisionado en Grafana.
 
 ## Cómo funciona
 
@@ -32,6 +31,9 @@ Implementado:
 | Patroni | Decide el líder, replica y promueve el respaldo si falla. |
 | HAProxy | Recibe las conexiones y las envía al nodo que Patroni marca como principal. |
 | Cliente | Contenedor con psql para ejecutar consultas y pruebas. |
+| postgres_exporter | Expone métricas de cada PostgreSQL en el puerto interno 9187. |
+| Prometheus | Recoge las métricas de Patroni y de los exportadores cada 5 segundos. |
+| Grafana | Muestra el dashboard Inventario PostgreSQL en http://localhost:3000. |
 
 Patroni publica el estado de cada nodo en su API interna. HAProxy consulta la ruta /primary y solo envía tráfico al líder. Si el líder se apaga, el respaldo se promueve y HAProxy cambia de destino. Cuando el nodo anterior vuelve, Patroni lo reincorpora como respaldo y sincroniza los cambios con pg_rewind.
 
@@ -48,7 +50,7 @@ test -f .env || cp .env.example .env
 nano .env
 ```
 
-Completa POSTGRES_PASSWORD, INVENTARIO_PASSWORD y REPLICATION_PASSWORD con contraseñas diferentes. Usa contraseñas alfanuméricas para evitar problemas de formato en YAML y en la cadena de conexión. .env es local y está excluido de Git.
+Completa POSTGRES_PASSWORD, INVENTARIO_PASSWORD, REPLICATION_PASSWORD, MONITOR_PASSWORD y GRAFANA_ADMIN_PASSWORD con contraseñas diferentes. Usa contraseñas alfanuméricas para evitar problemas de formato en YAML y en la cadena de conexión. .env es local y está excluido de Git.
 
 ```bash
 bash scripts/start.sh
@@ -57,7 +59,7 @@ bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM product
 bash tests/run.sh
 ```
 
-scripts/start.sh construye la imagen de Patroni, inicia etcd, los dos nodos, HAProxy y el cliente, y espera a que el clúster esté disponible. La primera construcción instala Patroni, etcd y el cliente de etcd dentro de la imagen; puede tardar unos minutos.
+scripts/start.sh construye la imagen de Patroni, inicia etcd, los dos nodos, HAProxy y el cliente, crea el usuario de monitoreo y arranca Prometheus y Grafana. La primera construcción instala Patroni, etcd y el cliente de etcd dentro de la imagen; puede tardar unos minutos.
 
 El puerto local 5433 pertenece a HAProxy. Los puertos de los nodos y la API de Patroni no se publican. Las consultas usan inventario_app; --admin se reserva para configuración, diagnóstico y limpieza de pruebas.
 
@@ -77,7 +79,7 @@ El script copia los datos, detiene los contenedores antiguos, crea el clúster P
 docker compose down
 ```
 
-**No uses docker compose down -v:** elimina los volúmenes de los dos PostgreSQL y de los tres etcd, y con ellos los datos y el estado del clúster. Para detener sin borrar, usa down.
+**No uses docker compose down -v:** elimina los volúmenes de los dos PostgreSQL, de los tres etcd, de Prometheus y de Grafana, y con ellos los datos y el estado del clúster. Para detener sin borrar, usa down.
 
 ## Pruebas
 
@@ -93,6 +95,19 @@ bash tests/failover.sh
 
 La suite de replicación detiene y reinicia el nodo que actúa como respaldo. La prueba de failover detiene el líder y cambia el rol de los nodos. Ambas deben ejecutarse sin otras pruebas simultáneas.
 
+## Monitoreo
+
+Abre el dashboard en http://localhost:3000. Inicia sesión como `admin` con el valor de `GRAFANA_ADMIN_PASSWORD` de `.env`. El dashboard se llama **Inventario PostgreSQL** y está en la carpeta **Proyecto Bases 2**.
+
+Prometheus queda en http://localhost:9090. Sus destinos son los dos nodos Patroni, los dos exportadores de PostgreSQL y él mismo. El dashboard muestra:
+
+- Nodos Patroni activos y PostgreSQL activos.
+- Rol de cada nodo y réplica en streaming.
+- Disponibilidad y lag de replicación.
+- Conexiones, transacciones y tamaño de la base.
+
+Los puertos 3000 y 9090 se publican solo en `127.0.0.1`. El usuario `monitor` solo tiene `pg_monitor` y permiso de conexión; no puede escribir en el inventario.
+
 ## Estructura
 
 ```text
@@ -102,13 +117,12 @@ proyectoBases2/
 │   └── patroni/                    # Imagen, configuración y arranque del clúster
 ├── monitoring/
 │   ├── haproxy/                    # Punto de entrada al líder
-│   ├── exporters/                  # Pendiente
-│   ├── prometheus/                 # Pendiente
-│   └── grafana/                    # Pendiente
+│   ├── prometheus/                 # Scraping de Patroni y exportadores
+│   └── grafana/                    # Dashboard y provisioning
 ├── scripts/                        # Arranque, consultas, estado y migración
 ├── tests/                          # Inventario, concurrencia, replicación y failover
 ├── docs/                           # Modelo e instrucciones
-└── compose.yml                     # Nodos, etcd, HAProxy y cliente
+└── compose.yml                     # Nodos, etcd, HAProxy, cliente y monitoreo
 ```
 
 ## Límites
@@ -119,5 +133,6 @@ proyectoBases2/
 - La API de Patroni no se publica al exterior, pero no tiene autenticación propia; los contenedores del proyecto están en una red privada de Compose.
 - La solución no sustituye un sistema de respaldo de datos. Conserva los volúmenes del paso anterior durante la migración, pero no programa copias automáticas.
 - Las pruebas de red y particiones no se han implementado. El failover probado es la detención de un contenedor.
+- Prometheus y Grafana están en el mismo WSL y no sobreviven a la caída completa del computador. La retención de métricas es de 7 días.
 
 Documentación: [inventario y permisos](docs/primer-paso.md) y [clúster con Patroni](docs/segundo-paso.md).

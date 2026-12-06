@@ -23,6 +23,6 @@ if ! psql -X -qAt -d postgres -c "SELECT 1 FROM pg_database WHERE datname = '$PO
     createdb "$POSTGRES_DB"
 fi
 
-for file in 01_schema.sql 02_functions.sql 03_seed.sql; do
+for file in 01_schema.sql 02_functions.sql 03_seed.sql 05_monitor.sql; do
     psql -X -v ON_ERROR_STOP=1 -d "$POSTGRES_DB" -f "/etc/patroni/init/$file"
 done

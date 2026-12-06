@@ -20,6 +20,7 @@ x-patroni-common: &patroni-common
     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
     INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
     REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
+    MONITOR_PASSWORD: ${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}
     TZ: America/Bogota
   volumes:
     - ./database/init:/etc/patroni/init:ro
@@ -130,6 +131,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
+      MONITOR_PASSWORD: ${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}
       TZ: America/Bogota
     depends_on:
       haproxy:
@@ -145,9 +147,73 @@ services:
       retries: 20
       start_period: 30s
 
+  postgres-exporter-nodo1:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://monitor:${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}@postgres-nodo1:5432/${POSTGRES_DB:-inventario}?sslmode=disable"
+      TZ: America/Bogota
+    depends_on:
+      postgres-nodo1:
+        condition: service_healthy
+
+  postgres-exporter-nodo2:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://monitor:${MONITOR_PASSWORD:?Define MONITOR_PASSWORD en .env}@postgres-nodo2:5432/${POSTGRES_DB:-inventario}?sslmode=disable"
+      TZ: America/Bogota
+    depends_on:
+      postgres-nodo2:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      postgres-exporter-nodo1:
+        condition: service_started
+      postgres-exporter-nodo2:
+        condition: service_started
+      postgres-nodo1:
+        condition: service_healthy
+      postgres-nodo2:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Define GRAFANA_ADMIN_PASSWORD en .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      TZ: America/Bogota
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_started
+
 volumes:
   etcd1_data:
   etcd2_data:
   etcd3_data:
   postgres_nodo1_data:
   postgres_nodo2_data:
+  prometheus_data:
+  grafana_data:
