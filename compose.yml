@@ -9,12 +9,28 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
       TZ: America/Bogota
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=5
+      - -c
+      - max_replication_slots=5
+      - -c
+      - wal_keep_size=64MB
+      - -c
+      - max_slot_wal_keep_size=256MB
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_principal_data:/var/lib/postgresql/data
       - ./database/init:/docker-entrypoint-initdb.d:ro
+      - ./database/replication/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
       interval: 5s
@@ -22,5 +38,37 @@ services:
       retries: 12
       start_period: 10s
 
+  postgres-respaldo:
+    image: postgres:17
+    restart: "no"
+    entrypoint: ["bash", "/usr/local/bin/start-standby.sh"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-inventario}
+      POSTGRES_USER: ${POSTGRES_USER:-inventario_admin}
+      INVENTARIO_PASSWORD: ${INVENTARIO_PASSWORD:?Define INVENTARIO_PASSWORD en .env}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?Define REPLICATION_PASSWORD en .env}
+      TZ: America/Bogota
+    ports:
+      - "127.0.0.1:${POSTGRES_REPLICA_PORT:-5434}:5432"
+    volumes:
+      - postgres_respaldo_data:/var/lib/postgresql/data
+      - ./database/replication/start-standby.sh:/usr/local/bin/start-standby.sh:ro
+      - ./database/replication/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    depends_on:
+      postgres-principal:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$${INVENTARIO_PASSWORD}" psql -X -h 127.0.0.1
+          -U inventario_app -d "$${POSTGRES_DB}" -qAt
+          -c 'SELECT pg_is_in_recovery()' | grep -qx t
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
 volumes:
   postgres_principal_data:
+  postgres_respaldo_data:

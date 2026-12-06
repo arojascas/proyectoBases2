@@ -4,9 +4,11 @@
 
 El servicio `postgres-principal` usa la imagen oficial `postgres:17`, una red de Compose y un volumen propio. El puerto publicado es `127.0.0.1:5433` por defecto; internamente PostgreSQL escucha en `5432`. Puedes cambiar `POSTGRES_PORT` en `.env` si ese puerto está ocupado.
 
+Esta guía describe el inventario. El respaldo añadido después y su configuración están explicados en [el segundo paso](segundo-paso.md).
+
 No se modifica el PostgreSQL instalado en WSL ni los contenedores de otros proyectos. El puerto del proyecto se publica solo en la interfaz local de WSL.
 
-Mantén una terminal de Debian abierta durante las pruebas. Si se cierran todas las sesiones, WSL puede detener la distribución y sus contenedores. Al abrirla de nuevo, inicia el proyecto con `docker compose up -d --wait --wait-timeout 120`.
+Mantén una terminal de Debian abierta durante las pruebas. Si se cierran todas las sesiones, WSL puede detener la distribución y sus contenedores. Al abrirla de nuevo, inicia el proyecto con `bash scripts/start.sh`.
 
 ## Modelo y permisos
 
@@ -18,7 +20,7 @@ La función usa `SELECT ... FOR UPDATE` para bloquear el producto mientras valid
 
 La función tiene `SECURITY DEFINER`: ejecuta esa operación concreta con los permisos de su propietario. Usa nombres de tabla explícitos y una ruta de búsqueda fija; los usuarios normales no pueden crear objetos en `public`. El administrador sigue pudiendo modificar todo y debe reservarse para mantenimiento.
 
-Los tres productos y sus precios iniciales son datos ficticios de demostración, no información de una tienda real.
+Los 15 productos y sus movimientos iniciales son datos ficticios de demostración, no información de una tienda real. Los tres originales se conservan y se añaden otros de papelería con ejemplos de ventas. Si un código ya existe, el seed no cambia sus datos ni añade movimientos a ese producto.
 
 ## Consultas y operaciones
 
@@ -33,14 +35,14 @@ bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM product
 Registrar un producto, que empieza sin existencias:
 
 ```bash
-bash scripts/psql.sh -c "INSERT INTO producto (codigo, nombre, precio) VALUES ('REG-001', 'Regla de 30 cm', 3000) RETURNING *;"
+bash scripts/psql.sh -c "INSERT INTO producto (codigo, nombre, precio) VALUES ('CLI-001', 'Caja de clips', 3500) RETURNING *;"
 ```
 
 Registrar diez unidades de ese producto y vender tres:
 
 ```bash
-bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'ENTRADA', 10, 'Compra de mercancía') FROM producto WHERE codigo = 'REG-001';"
-bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'VENTA', 3, 'Venta de mostrador') FROM producto WHERE codigo = 'REG-001';"
+bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'ENTRADA', 10, 'Compra de mercancía') FROM producto WHERE codigo = 'CLI-001';"
+bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'VENTA', 3, 'Venta de mostrador') FROM producto WHERE codigo = 'CLI-001';"
 ```
 
 La función devuelve el identificador del movimiento. Si el producto no existe, la cantidad no es positiva o una venta supera las existencias, la operación falla. En los ejemplos que buscan por código, si ese código no existe, el `SELECT` no invoca la función ni registra movimientos; comprueba que se devuelva una fila.
@@ -61,6 +63,7 @@ bash tests/run.sh
 
 - `tests/inventario.sql`: registro y consulta de productos; entradas y ventas; cantidades, tipos y precios inválidos; productos inexistentes; permisos; reversión de una transacción; venta de todas las unidades. Sus datos se revierten al finalizar.
 - `tests/concurrencia.sh`: inicia una venta de cuatro unidades sobre un producto con cinco, mantiene el bloqueo y lanza otra venta de cuatro desde otra conexión. Solo debe aceptarse la primera; el saldo final debe ser una unidad y el historial debe contener la entrada y una venta. El producto de prueba se elimina al terminar.
+- `tests/replicacion.sh`: comprueba los seeds, la copia de los datos, el modo de solo lectura y la recuperación tras detener el respaldo. Se explica en el segundo paso.
 
 Las secuencias pueden avanzar aunque una transacción se revierta. Los saltos en los identificadores son normales; no significan que haya movimientos perdidos.
 
@@ -72,11 +75,11 @@ docker compose up -d --wait --wait-timeout 120
 bash scripts/psql.sh -c 'SELECT codigo, existencias FROM producto ORDER BY codigo;'
 ```
 
-Las cantidades y el historial deben mantenerse. Este reinicio interrumpe temporalmente las conexiones: todavía no existe un nodo de respaldo.
+Las cantidades y el historial deben mantenerse. Este reinicio interrumpe temporalmente las conexiones al principal. Aunque ya existe un respaldo, todavía no hay conmutación automática.
 
 ## Inicialización y credenciales
 
-Los archivos `01_schema.sql`, `02_functions.sql` y `03_seed.sql` se ejecutan en orden al inicializar un volumen vacío. Una edición posterior no vuelve a ejecutar estos archivos automáticamente. No los ejecutes completos sobre la base existente: crean objetos y datos que ya están presentes.
+Los archivos de `database/init/` se ejecutan en orden al inicializar un volumen vacío. No vuelvas a ejecutar `01_schema.sql` ni `02_functions.sql` completos sobre la base existente: crean objetos que ya están presentes. El archivo `03_seed.sql` sí se puede reaplicar, porque omite códigos existentes; `scripts/start.sh` lo hace junto con `04_replication.sql` para adaptar el volumen del primer paso.
 
 Si falla la inicialización, revisa `docker compose logs postgres-principal` antes de intentar reiniciar. Un volumen parcialmente inicializado no se repara solo al volver a arrancar. No borres el volumen sin confirmar que puedes perder su contenido.
 

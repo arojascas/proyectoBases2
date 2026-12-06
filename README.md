@@ -6,11 +6,13 @@ Sistema de inventario para una tienda pequeña. El objetivo final es tener dos n
 
 Implementar la opción B del proyecto final: demostrar que el sistema puede continuar operando cuando se apaga uno de los servidores de base de datos.
 
-## Estado actual: primer nodo e inventario
+## Estado actual: inventario y replicación
 
-Implementados: un contenedor PostgreSQL 17, almacenamiento persistente, tablas de productos y movimientos, una función transaccional para entradas y ventas, datos de demostración y pruebas funcionales y concurrentes.
+Implementados: dos nodos PostgreSQL 17 con volúmenes independientes, replicación física asíncrona, una función transaccional para entradas y ventas, 15 productos de demostración y pruebas de inventario, concurrencia y replicación.
 
-**Pendientes:** segundo nodo, replicación, conmutación automática, reconexión al nuevo principal y monitoreo. Esta primera etapa todavía no tolera la caída del nodo.
+El respaldo permite lecturas y recibe las escrituras del principal. Si se desconecta temporalmente, el principal puede seguir operando y el respaldo puede recuperar los cambios al reconectarse, siempre que el WAL necesario siga disponible.
+
+**Pendientes:** conmutación automática, reconexión al nuevo principal y monitoreo. Si se apaga el principal, esta etapa todavía no cambia de nodo automáticamente.
 
 ## Funcionalidades
 
@@ -26,19 +28,23 @@ Requisitos: Docker Engine y Docker Compose disponibles en WSL. No hace falta ins
 Desde la carpeta del repositorio:
 
 ```bash
-cp .env.example .env
+test -f .env || cp .env.example .env
 nano .env
 ```
 
-Completa `POSTGRES_PASSWORD` e `INVENTARIO_PASSWORD` con contraseñas diferentes. `.env` es local y está excluido de Git. Si ya existe, no lo sobrescribas.
+Completa `POSTGRES_PASSWORD`, `INVENTARIO_PASSWORD` y `REPLICATION_PASSWORD` con contraseñas diferentes. `.env` es local y está excluido de Git. Si vienes del primer paso, conserva sus valores y añade `REPLICATION_PASSWORD` y `POSTGRES_REPLICA_PORT=5434`.
 
 ```bash
-docker compose up -d --wait --wait-timeout 120
+bash scripts/start.sh
+bash scripts/estado-replicacion.sh
 bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM producto ORDER BY id_producto;'
+bash scripts/psql.sh --respaldo -c 'SELECT codigo, existencias FROM producto ORDER BY id_producto;'
 bash tests/run.sh
 ```
 
-Las consultas del script usan `inventario_app`, no el administrador. La prueba concurrente crea un producto temporal y usa al administrador únicamente para eliminar ese producto y sus movimientos al terminar.
+Los puertos locales son `5433` para el principal y `5434` para el respaldo. Las consultas usan `inventario_app`; `--admin` se reserva para configuración, diagnóstico y limpieza de pruebas. La suite apaga y enciende el respaldo para comprobar su recuperación; ejecútala sin otras pruebas simultáneas.
+
+Los seeds añaden únicamente códigos que no existen: no cambian productos existentes ni repiten sus movimientos. Incluyen entradas, ventas y un producto agotado. El arranque aplica esta ampliación también al volumen del primer paso, sin borrarlo.
 
 Para detener los servicios sin borrar los datos:
 
@@ -46,9 +52,9 @@ Para detener los servicios sin borrar los datos:
 docker compose down
 ```
 
-**No uses `docker compose down -v`: elimina el volumen y los datos.** Los scripts de `database/init/` solo se ejecutan con un volumen vacío. Cambiar esos archivos o las contraseñas de `.env` no actualiza una base ya inicializada.
+**No uses `docker compose down -v`: elimina los volúmenes y los datos.** La inicialización completa solo se ejecuta con un volumen vacío; `scripts/start.sh` reaplica únicamente los seeds y la configuración de replicación. Editar las contraseñas del administrador o de `inventario_app` en `.env` no las cambia dentro de la base existente.
 
-Ejemplos de entradas y ventas, prueba de persistencia y explicación del modelo: [primer paso](docs/primer-paso.md).
+Documentación: [inventario y permisos](docs/primer-paso.md) y [replicación y pruebas](docs/segundo-paso.md).
 
 ## Arquitectura prevista
 
@@ -67,17 +73,17 @@ Se utilizarán dos contenedores de base de datos y contenedores adicionales de m
 proyectoBases2/
 ├── database/
 │   ├── init/                       # Tablas, función y datos de demostración
-│   └── replication/                # Pendiente
+│   └── replication/                # Acceso a PostgreSQL y arranque del respaldo
 ├── monitoring/
 │   ├── exporters/                  # Pendiente
 │   ├── prometheus/                 # Pendiente
 │   └── grafana/
 │       ├── dashboards/             # Pendiente
 │       └── provisioning/           # Pendiente
-├── scripts/                       # Consultas como usuario del inventario
-├── tests/                         # Pruebas funcionales y concurrentes
+├── scripts/                       # Arranque, consultas y estado de replicación
+├── tests/                         # Inventario, concurrencia y replicación
 ├── docs/                          # Modelo e instrucciones de uso
-└── compose.yml                    # Primer nodo PostgreSQL
+└── compose.yml                    # Principal y respaldo
 ```
 
 ## Prueba prevista
