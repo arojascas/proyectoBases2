@@ -1,0 +1,29 @@
+# Credenciales y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pgpass
+.pgpass
+
+# Datos persistentes de servicios (no se versionan)
+/data/
+/volumes/
+/database/data/
+/monitoring/prometheus/data/
+/monitoring/grafana/data/
+
+# Registros y archivos temporales
+*.log
+*.tmp
+*.swp
+__pycache__/
+*.pyc
+
+# Configuración local del editor y del sistema
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
