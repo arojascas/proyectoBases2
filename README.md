@@ -1,148 +1,181 @@
 # Proyecto Bases de Datos II
 
-Sistema de inventario para una tienda pequeña. Dos nodos PostgreSQL 17 administrados por Patroni, con etcd como almacén de coordinación y HAProxy como punto de entrada estable.
+## De qué trata el proyecto
 
-## Objetivo
+Sistema de inventario para una tienda pequeña. Registra productos, precios, existencias, entradas de mercancía y ventas. Cada movimiento actualiza las existencias y queda en un historial dentro de una misma transacción.
 
-Implementar la opción B del proyecto final: demostrar que el sistema puede continuar operando cuando se apaga uno de los servidores de base de datos.
+El proyecto implementa la opción B del proyecto final: un clúster de bases de datos con Docker que sigue funcionando cuando se apaga uno de los servidores de base de datos.
 
-## Estado actual
+Funciones principales:
 
-Implementado:
-
-- Inventario con productos, precios, existencias e historial de entradas y ventas.
-- Función transaccional con bloqueo por producto y validación de existencias.
-- Dos nodos PostgreSQL 17 con volúmenes independientes.
-- Replicación física asíncrona administrada por Patroni.
-- Tres miembros etcd para el quórum de coordinación.
-- HAProxy como punto de entrada estable para las conexiones.
-- Conmutación automática y reincorporación del nodo antiguo como respaldo.
-- 15 productos de demostración, incluyendo ventas y un producto agotado.
-- Pruebas de inventario, concurrencia, replicación y conmutación.
-- Monitoreo con Prometheus, exportadores de PostgreSQL y un dashboard provisionado en Grafana.
+- Registrar y consultar productos.
+- Registrar entradas y ventas sin permitir existencias negativas.
+- Consultar el historial de movimientos.
+- Mantener dos nodos PostgreSQL con conmutación automática.
+- Consultar el estado del clúster y el inventario en Grafana.
 
 ## Cómo funciona
 
-| Componente | Función |
-|---|---|
-| PostgreSQL nodo 1 | Nodo de base de datos, principal o respaldo según Patroni. |
-| PostgreSQL nodo 2 | Segundo nodo de base de datos, principal o respaldo según Patroni. |
-| etcd 1, 2 y 3 | Guardan el estado del clúster y el liderazgo. Se necesita quórum. |
-| Patroni | Decide el líder, replica y promueve el respaldo si falla. |
-| HAProxy | Recibe las conexiones y las envía al nodo que Patroni marca como principal. |
-| Cliente | Contenedor con psql para ejecutar consultas y pruebas. |
-| postgres_exporter | Expone métricas de cada PostgreSQL en el puerto interno 9187. |
-| Prometheus | Recoge las métricas de Patroni y de los exportadores cada 5 segundos. |
-| Grafana | Muestra el dashboard Inventario PostgreSQL, con paneles de inventario y clúster, en http://localhost:3000. |
+La arquitectura tiene dos nodos PostgreSQL 17. Patroni decide cuál es el líder y replica los datos al otro nodo. Tres miembros etcd mantienen el quórum y el estado del clúster. HAProxy recibe las conexiones y las envía al líder actual.
 
-Patroni publica el estado de cada nodo en su API interna. HAProxy consulta la ruta /primary y solo envía tráfico al líder. Si el líder se apaga, el respaldo se promueve y HAProxy cambia de destino. Cuando el nodo anterior vuelve, Patroni lo reincorpora como respaldo y sincroniza los cambios con pg_rewind.
+```text
+                    HAProxy :5433
+                         |
+          +--------------+--------------+
+          |                             |
+   PostgreSQL nodo 1            PostgreSQL nodo 2
+   (Patroni)                    (Patroni)
+          |                             |
+          +------------- etcd ----------+
+              etcd-1  etcd-2  etcd-3
+```
 
-La replicación es asíncrona. El principal confirma una operación sin esperar al respaldo. Si el principal falla antes de enviar un cambio, ese cambio podría perderse. No se afirma pérdida cero.
+- **PostgreSQL nodo 1 y nodo 2:** guardan el inventario. Uno es líder y el otro respaldo en streaming.
+- **Patroni:** vigila los nodos y promueve el respaldo si el líder falla.
+- **etcd 1, 2 y 3:** mantienen el liderazgo y evitan que dos nodos se crean líderes. Se necesita quórum.
+- **HAProxy:** publica el puerto 5433 y dirige las conexiones al líder.
+- **Cliente:** contenedor con psql para consultas y pruebas.
+- **postgres_exporter:** expone métricas de cada PostgreSQL.
+- **Prometheus:** recoge las métricas de Patroni, los exportadores y él mismo.
+- **Grafana:** muestra el dashboard Inventario PostgreSQL. Los paneles de inventario usan consultas SQL sobre PostgreSQL y los del clúster usan PromQL sobre Prometheus.
 
-## Ejecutar desde WSL
+La replicación es asíncrona: el líder confirma una operación sin esperar al respaldo. Si el líder se apaga, Patroni promueve el respaldo y HAProxy redirige las conexiones. Cuando el nodo anterior vuelve, se reincorpora como respaldo.
 
-Requisitos: Docker Engine y Docker Compose disponibles en WSL. No hace falta instalar otro PostgreSQL ni modificar el que ya tengas.
+## Paso a paso para ejecutarlo desde 0
 
-Desde la carpeta del repositorio:
+### 1. Requisitos
+
+- WSL con Debian.
+- Docker Engine y Docker Compose instalados en WSL.
+- Git.
+
+No hace falta instalar PostgreSQL en WSL; el proyecto usa sus propios contenedores.
+
+### 2. Clonar el repositorio
 
 ```bash
-test -f .env || cp .env.example .env
+git clone https://github.com/arojascas/proyectoBases2.git
+cd proyectoBases2
+```
+
+### 3. Crear el archivo de variables
+
+```bash
+cp .env.example .env
 nano .env
 ```
 
-Completa POSTGRES_PASSWORD, INVENTARIO_PASSWORD, REPLICATION_PASSWORD, MONITOR_PASSWORD y GRAFANA_ADMIN_PASSWORD con contraseñas diferentes. Usa contraseñas alfanuméricas para evitar problemas de formato en YAML y en la cadena de conexión. .env es local y está excluido de Git.
+Completa estos valores:
+
+```env
+POSTGRES_DB=inventario
+POSTGRES_USER=inventario_admin
+POSTGRES_PASSWORD=...
+INVENTARIO_PASSWORD=...
+REPLICATION_PASSWORD=...
+MONITOR_PASSWORD=...
+GRAFANA_ADMIN_PASSWORD=...
+POSTGRES_PORT=5433
+```
+
+Usa contraseñas diferentes y alfanuméricas. El archivo `.env` es local y está excluido de Git.
+
+### 4. Iniciar el clúster
 
 ```bash
 bash scripts/start.sh
+```
+
+El script construye la imagen de Patroni, inicia etcd, los dos PostgreSQL, HAProxy, el cliente, Prometheus y Grafana. La primera vez puede tardar varios minutos porque descarga imágenes y prepara la imagen de Patroni.
+
+### 5. Comprobar el estado
+
+```bash
 bash scripts/estado-replicacion.sh
-bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM producto ORDER BY id_producto;'
-bash tests/run.sh
 ```
 
-scripts/start.sh construye la imagen de Patroni, inicia etcd, los dos nodos, HAProxy y el cliente, crea el usuario de monitoreo y arranca Prometheus y Grafana. La primera construcción instala Patroni, etcd y el cliente de etcd dentro de la imagen; puede tardar unos minutos.
-
-El puerto local 5433 pertenece a HAProxy. Los puertos de los nodos y la API de Patroni no se publican. Las consultas usan inventario_app; --admin se reserva para configuración, diagnóstico y limpieza de pruebas.
-
-### Migrar los datos del paso anterior
-
-Si vienes del clúster manual con los contenedores proyecto-bases2-postgres-principal-1 y proyecto-bases2-postgres-respaldo-1, ejecuta:
+Debe aparecer un nodo `Leader` y otro `Replica` en streaming. También puedes consultar el inventario:
 
 ```bash
-bash scripts/migrar-a-patroni.sh
+bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM producto ORDER BY codigo;'
 ```
 
-El script copia los datos, detiene los contenedores antiguos, crea el clúster Patroni, restaura la copia y compara los datos. Los volúmenes antiguos se conservan para una posible reversión. Los contenedores antiguos quedan detenidos.
+### 6. Abrir el monitoreo
 
-### Detener y borrar
+- Grafana: http://localhost:3000
+- Usuario: `admin`
+- Contraseña: el valor de `GRAFANA_ADMIN_PASSWORD` en `.env`
+- Dashboard: **Inventario PostgreSQL**, en la carpeta **Proyecto Bases 2**
+- Prometheus: http://localhost:9090
 
-```bash
-docker compose down
-```
-
-**No uses docker compose down -v:** elimina los volúmenes de los dos PostgreSQL, de los tres etcd, de Prometheus y de Grafana, y con ellos los datos y el estado del clúster. Para detener sin borrar, usa down.
-
-## Pruebas
+### 7. Ejecutar las pruebas
 
 ```bash
 bash tests/run.sh
+```
+
+La prueba de conmutación es opcional y cambia el rol de los nodos:
+
+```bash
 bash tests/failover.sh
 ```
 
-- tests/inventario.sql: operaciones, validaciones, permisos, reversión y venta de todas las unidades.
-- tests/concurrencia.sh: dos ventas simultáneas sobre el mismo producto; solo una puede quedar dentro de las existencias.
-- tests/replicacion.sh: solo lectura en el respaldo, seeds idempotentes, copia de un producto y sus movimientos, desconexión y recuperación del respaldo, y comparación de ambas réplicas.
-- tests/failover.sh: detiene el líder, espera la promoción, registra una venta en el nuevo líder, reinicia el nodo antiguo y comprueba que vuelve como respaldo. Es disruptivo: no lo ejecutes junto con otra suite.
+No ejecutes `tests/run.sh` y `tests/failover.sh` al mismo tiempo.
 
-La suite de replicación detiene y reinicia el nodo que actúa como respaldo. La prueba de failover detiene el líder y cambia el rol de los nodos. Ambas deben ejecutarse sin otras pruebas simultáneas.
+### 8. Consultar y operar el inventario
 
-## Monitoreo
+Consultar productos:
 
-Abre el dashboard en http://localhost:3000. Inicia sesión como `admin` con el valor de `GRAFANA_ADMIN_PASSWORD` de `.env`. El dashboard se llama **Inventario PostgreSQL** y está en la carpeta **Proyecto Bases 2**.
-
-Prometheus queda en http://localhost:9090. Sus destinos son los dos nodos Patroni, los dos exportadores de PostgreSQL y él mismo. Los paneles de inventario usan un datasource PostgreSQL y consultas SQL; los paneles del clúster usan Prometheus y PromQL. Ejemplo de SQL del panel de existencias:
-
-```sql
-SELECT nombre, existencias FROM public.producto ORDER BY existencias DESC;
+```bash
+bash scripts/psql.sh -c 'SELECT codigo, nombre, precio, existencias FROM producto ORDER BY codigo;'
 ```
 
-El datasource SQL se conecta a `haproxy:5433` con el usuario de solo lectura `monitor`. El dashboard muestra:
+Registrar una entrada:
 
-- Nodos Patroni activos y PostgreSQL activos.
-- Líder y réplica en streaming.
-- Lag de replicación.
-- Existencias por producto y disponibilidad del inventario como porcentaje.
-- Unidades disponibles, valor del inventario y productos agotados.
-- Detalle de productos con precio, existencias y valor.
-- Entradas y ventas registradas.
+```bash
+bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'ENTRADA', 10, 'Compra') FROM producto WHERE codigo = 'CUA-001';"
+```
 
-Los puertos 3000 y 9090 se publican solo en `127.0.0.1`. El usuario `monitor` solo tiene `pg_monitor`, conexión y `SELECT` sobre `producto` y `movimiento`; no puede escribir en el inventario.
+Registrar una venta:
+
+```bash
+bash scripts/psql.sh -c "SELECT registrar_movimiento(id_producto, 'VENTA', 3, 'Venta') FROM producto WHERE codigo = 'CUA-001';"
+```
+
+Si el código no existe, el `SELECT` no invoca la función y no se registra ningún movimiento. Si el producto existe pero la venta supera las existencias, la operación falla y no deja cambios.
 
 ## Estructura
 
 ```text
 proyectoBases2/
 ├── database/
-│   ├── init/                       # Tablas, función, seeds y usuarios de aplicación
+│   ├── init/                       # Tablas, función, seeds y usuario de monitoreo
 │   └── patroni/                    # Imagen, configuración y arranque del clúster
 ├── monitoring/
 │   ├── haproxy/                    # Punto de entrada al líder
 │   ├── exporters/                  # Consultas de inventario para postgres_exporter
 │   ├── prometheus/                 # Scraping de Patroni y exportadores
-│   └── grafana/                    # Dashboard y provisioning
+│   └── grafana/
+│       ├── dashboards/             # Dashboard Inventario PostgreSQL
+│       └── provisioning/           # Datasources y carga del dashboard
 ├── scripts/                        # Arranque, consultas, estado y migración
 ├── tests/                          # Inventario, concurrencia, replicación y failover
-├── docs/                           # Modelo e instrucciones
+├── docs/                           # Explicación del modelo y del clúster
 └── compose.yml                     # Nodos, etcd, HAProxy, cliente y monitoreo
 ```
 
-## Límites
+## Detener y eliminar
 
-- Los dos nodos PostgreSQL y los tres etcd corren en el mismo computador. Esto simula la caída de contenedores, no la caída de WSL o de Windows.
-- Si se pierden dos miembros etcd, no hay quórum y Patroni no puede cambiar de líder.
-- La replicación asíncrona puede perder los cambios más recientes ante una caída del principal.
-- La API de Patroni no se publica al exterior, pero no tiene autenticación propia; los contenedores del proyecto están en una red privada de Compose.
-- La solución no sustituye un sistema de respaldo de datos. Conserva los volúmenes del paso anterior durante la migración, pero no programa copias automáticas.
-- Las pruebas de red y particiones no se han implementado. El failover probado es la detención de un contenedor.
-- Prometheus y Grafana están en el mismo WSL y no sobreviven a la caída completa del computador. La retención de métricas es de 7 días.
+Detener el clúster sin borrar los datos:
 
-Documentación: [inventario y permisos](docs/primer-paso.md) y [clúster con Patroni](docs/segundo-paso.md).
+```bash
+docker compose down
+```
+
+Detener y eliminar también los volúmenes de PostgreSQL, etcd, Prometheus y Grafana:
+
+```bash
+docker compose down -v
+```
+
+**Advertencia:** `docker compose down -v` borra los datos y el estado del clúster. Los contenedores antiguos del paso de replicación manual y sus volúmenes se conservan aparte. Si ya no los necesitas, elimínalos manualmente después de confirmar que no requieres revertir.
